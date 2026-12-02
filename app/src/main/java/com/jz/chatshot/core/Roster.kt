@@ -15,6 +15,7 @@ object Roster {
     private val CN_DATE = Regex("""^(\d{4})年(\d{1,2})月(\d{1,2})[日号]?$""")
     private val COMPACT_DATE = Regex("""^(\d{8})$""")
     private val NUMBER = Regex("""^(\d+)(?:\.0+)?$""")
+    private val AMBIGUOUS_NUMERIC_DATE = Regex("""^(\d{1,2})\.(\d)$""")
     private val CN_MONTH_DAY = Regex("""^(\d{1,2})月(\d{1,2})[日号]?$""")
     private val SHORT_MONTH_DAY = Regex("""^(\d{1,2})[-/.](\d{1,2})$""")
     private val CHINESE_DIGITS = "一二三四五六七八九"
@@ -78,6 +79,12 @@ object Roster {
             if (cols.dateFrom >= 0 && cols.dateTo >= 0) {
                 val rawFrom = cell(row, cols.dateFrom)
                 val rawTo = cell(row, cols.dateTo)
+                if (isNumericCell(row, cols.dateFrom)) {
+                    warnAmbiguousNumericDate(issues, r + 1, rawFrom, today)
+                }
+                if (isNumericCell(row, cols.dateTo)) {
+                    warnAmbiguousNumericDate(issues, r + 1, rawTo, today)
+                }
                 val fromParts = splitTime(rawFrom)
                 val toParts = splitTime(rawTo)
                 val fromText = fromParts.dateText
@@ -107,6 +114,9 @@ object Roster {
                 }
             } else if (cols.date >= 0) {
                 val raw = cell(row, cols.date)
+                if (isNumericCell(row, cols.date)) {
+                    warnAmbiguousNumericDate(issues, r + 1, raw, today)
+                }
                 if (raw.isNotBlank()) {
                     val parts = splitTime(raw)
                     time = parts.time
@@ -366,6 +376,38 @@ object Roster {
     private fun safeDate(year: Int, month: Int, day: Int): LocalDate? =
         runCatching { LocalDate.of(year, month, day) }.getOrNull()
 
+    /** 数字型单元格里的 11.3 可能是 11月3日，也可能是被 Excel 吃掉 0 的 11月30日。 */
+    private fun warnAmbiguousNumericDate(
+        issues: MutableList<RosterIssue>,
+        rowNumber: Int,
+        raw: String,
+        today: LocalDate
+    ) {
+        val match = AMBIGUOUS_NUMERIC_DATE.matchEntire(raw) ?: return
+        val month = match.groupValues[1].toInt()
+        val day = match.groupValues[2].toInt()
+        if (safeDate(today.year, month, day) == null) return
+        val meanings = ArrayList<String>()
+        meanings.add("${month}月${day}日")
+        val doubledDay = day * 10
+        if (safeDate(today.year, month, doubledDay) != null) {
+            meanings.add("${month}月${doubledDay}日")
+        }
+        issues.add(
+            RosterIssue(
+                rowNumber,
+                "日期可能被 Excel 当成数字：$raw 可能是 ${meanings.joinToString(" 或 ")}，请把该列设为文本后重填"
+            )
+        )
+    }
+
+    private fun isNumericCell(row: List<String>, index: Int): Boolean =
+        index >= 0 && index < row.size && row[index].trim().startsWith(Sheets.NUMERIC_MARK)
+
     private fun cell(row: List<String>, index: Int): String =
-        if (index >= 0 && index < row.size) row[index].trim() else ""
+        if (index >= 0 && index < row.size) {
+            Sheets.withoutNumericMark(row[index].trim())
+        } else {
+            ""
+        }
 }

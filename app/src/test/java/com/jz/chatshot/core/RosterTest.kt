@@ -11,6 +11,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import jxl.Workbook
+import jxl.write.Label
 
 class RosterTest {
 
@@ -81,7 +83,8 @@ class RosterTest {
 
         assertEquals(4, rows.size)
         assertEquals(listOf("姓名", "年级", "电话"), rows[0])
-        assertEquals(listOf("张小明", "", "45942"), rows[1])
+        // 数字型单元格带不可见标记，供 Roster 判断日期歧义。
+        assertEquals(listOf("张小明", "", Sheets.NUMERIC_MARK + "45942"), rows[1])
         assertTrue(rows[2].isEmpty())
         assertEquals(listOf("", "行内"), rows[3])
     }
@@ -90,7 +93,7 @@ class RosterTest {
     fun sheets_readRecognizesXlsxBytes() {
         val rows = Sheets.read(ByteArrayInputStream(minimalXlsx()))
         assertEquals(listOf("姓名", "年级", "电话"), rows[0])
-        assertEquals(listOf("张小明", "", "45942"), rows[1])
+        assertEquals(listOf("张小明", "", Sheets.NUMERIC_MARK + "45942"), rows[1])
     }
 
     @Test
@@ -242,6 +245,136 @@ class RosterTest {
         val student = result.students[0]
         assertEquals(LocalDate.of(2026, 10, 11), student.dateFrom)
         assertEquals(LocalDate.of(2026, 10, 13), student.dateTo)
+    }
+
+    private val decToday: LocalDate = LocalDate.of(2026, 12, 2)
+
+    private fun parseSingleDateCell(cell: String): RosterResult {
+        return Roster.parse(
+            listOf(
+                listOf("年级", "姓名", "监护人", "沟通时间"),
+                listOf("一年级", "张三", "妈妈", cell)
+            ),
+            today = decToday
+        )
+    }
+
+    @Test
+    fun parse_rosterDateWithSpaceAndHourOnly() {
+        val result = parseSingleDateCell("11.30 12")
+        assertTrue(result.issues.isEmpty())
+        val student = result.students.single()
+        assertEquals(LocalDate.of(2026, 11, 30), student.dateFrom)
+        assertEquals(LocalDate.of(2026, 11, 30), student.dateTo)
+        assertEquals("12:00", student.time)
+        assertFalse(student.timeExact)
+    }
+
+    @Test
+    fun parse_rosterDateWithoutTime() {
+        val result = parseSingleDateCell("11.30")
+        assertTrue(result.issues.isEmpty())
+        val student = result.students.single()
+        assertEquals(LocalDate.of(2026, 11, 30), student.dateFrom)
+        assertEquals(LocalDate.of(2026, 11, 30), student.dateTo)
+    }
+
+    @Test
+    fun parse_rosterDecemberFirstHourOnly() {
+        val result = parseSingleDateCell("12.1 9")
+        assertTrue(result.issues.isEmpty())
+        val student = result.students.single()
+        assertEquals(LocalDate.of(2026, 12, 1), student.dateFrom)
+        assertEquals("09:00", student.time)
+    }
+
+    @Test
+    fun parse_numericMonthDayCellReportsExcelAmbiguity() {
+        val result = Roster.parse(
+            Sheets.read(ByteArrayInputStream(numericDateXlsx("11.3"))),
+            today = decToday
+        )
+        val issue = result.issues.single { it.message.contains("可能被 Excel 当成数字") }
+        assertEquals(2, issue.row)
+        assertEquals(
+            "日期可能被 Excel 当成数字：11.3 可能是 11月3日 或 11月30日，请把该列设为文本后重填",
+            issue.message
+        )
+        assertEquals(LocalDate.of(2026, 11, 3), result.students.single().dateFrom)
+    }
+
+    @Test
+    fun parse_textMonthDayWithOneDecimalHasNoAmbiguityIssue() {
+        val result = parseSingleDateCell("11.3")
+        assertTrue(result.issues.isEmpty())
+        assertEquals(LocalDate.of(2026, 11, 3), result.students.single().dateFrom)
+    }
+
+    @Test
+    fun parse_numericColumnsDoNotLeakMarkers() {
+        val result = Roster.parse(
+            Sheets.read(ByteArrayInputStream(numericColumnsXls())),
+            today = decToday
+        )
+        assertTrue(result.issues.isEmpty())
+        val student = result.students.single()
+        assertEquals("三年级", student.grade)
+        assertEquals("张三", student.name)
+        assertEquals("妈妈", student.guardian)
+        // 数字型偏差 1 正常参与日期计算。
+        assertEquals(LocalDate.of(2026, 10, 11), student.dateFrom)
+        assertEquals(LocalDate.of(2026, 10, 13), student.dateTo)
+        assertFalse(student.grade.contains(Sheets.NUMERIC_MARK))
+        assertFalse(student.name.contains(Sheets.NUMERIC_MARK))
+        assertFalse(student.guardian.contains(Sheets.NUMERIC_MARK))
+        assertFalse(student.time.contains(Sheets.NUMERIC_MARK))
+    }
+
+    private fun numericDateXlsx(value: String): ByteArray {
+        val sheet = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+              <sheetData>
+                <row r="1">
+                  <c r="A1" t="inlineStr"><is><t>年级</t></is></c>
+                  <c r="B1" t="inlineStr"><is><t>姓名</t></is></c>
+                  <c r="C1" t="inlineStr"><is><t>沟通时间</t></is></c>
+                </row>
+                <row r="2">
+                  <c r="A2" t="inlineStr"><is><t>一年级</t></is></c>
+                  <c r="B2" t="inlineStr"><is><t>张三</t></is></c>
+                  <c r="C2"><v>$value</v></c>
+                </row>
+              </sheetData>
+            </worksheet>
+        """.trimIndent()
+
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            zip.putNextEntry(ZipEntry("xl/worksheets/sheet1.xml"))
+            zip.write(sheet.toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+        }
+        return output.toByteArray()
+    }
+
+    private fun numericColumnsXls(): ByteArray {
+        val output = ByteArrayOutputStream()
+        val workbook = Workbook.createWorkbook(output)
+        val sheet = workbook.createSheet("Sheet1", 0)
+        sheet.addCell(Label(0, 0, "年级"))
+        sheet.addCell(Label(1, 0, "姓名"))
+        sheet.addCell(Label(2, 0, "监护人"))
+        sheet.addCell(Label(3, 0, "沟通时间"))
+        sheet.addCell(Label(4, 0, "偏差"))
+        sheet.addCell(jxl.write.Number(0, 1, 3))
+        sheet.addCell(Label(1, 1, "张三"))
+        sheet.addCell(Label(2, 1, "妈妈"))
+        sheet.addCell(Label(3, 1, "2026-10-12"))
+        sheet.addCell(jxl.write.Number(4, 1, 1))
+        workbook.write()
+        workbook.close()
+        return output.toByteArray()
     }
 
     private fun parseTimeCell(cell: String): RosterResult {

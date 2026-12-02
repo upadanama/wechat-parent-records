@@ -5,6 +5,17 @@ import java.io.InputStream
 
 /** 根据文件头自动选择 .xls / .xlsx 读取器。 */
 object Sheets {
+
+    /**
+     * 数字型单元格的前缀标记：Excel 会把 "11.30" 存成数字 11.3，
+     * 读取器用这个不可见前缀标记“这格是数字”，供日期解析提示歧义。
+     */
+    const val NUMERIC_MARK = "\u0000N"
+
+    /** 去掉数字型单元格标记，普通取值前都要调用。 */
+    fun withoutNumericMark(text: String): String =
+        if (text.startsWith(NUMERIC_MARK)) text.substring(NUMERIC_MARK.length) else text
+
     fun read(input: InputStream): List<List<String>> {
         val buffered = BufferedInputStream(input)
         buffered.mark(8)

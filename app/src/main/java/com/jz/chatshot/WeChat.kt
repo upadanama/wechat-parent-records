@@ -32,6 +32,11 @@ object WeChat {
     private val IGNORED_PREFIXES = listOf("更多", "微信号", "昵称", "来自", "包含")
     private val DUMP_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
 
+    /** 最近一次 locate 在阶段 1/2 看到的全部聊天日期，升序去重；定位失败时用于提示。 */
+    @Volatile
+    var lastSeenDates: List<LocalDate> = emptyList()
+        private set
+
     suspend fun findContacts(svc: AccessibilityService, term: String): List<String> {
         if (term.isEmpty()) return emptyList()
         if (!ensureWeChat(svc)) return emptyList()
@@ -156,16 +161,22 @@ object WeChat {
         value?.replace('\n', ' ')?.replace('\r', ' ')?.trim() ?: ""
 
     /** 当前屏幕里能完整解析的时间分隔，按 top 升序。 */
-    fun visibleSeparators(root: AccessibilityNodeInfo?): List<Pair<LocalDateTime, Rect>> {
+    fun visibleSeparators(
+        root: AccessibilityNodeInfo?,
+        now: LocalDateTime = LocalDateTime.now()
+    ): List<Pair<LocalDateTime, Rect>> {
         val result = ArrayList<Pair<LocalDateTime, Rect>>()
-        if (root != null) collectSeparators(root, result)
+        if (root != null) collectSeparators(root, result, now)
         return result.sortedWith(
             compareBy<Pair<LocalDateTime, Rect>> { it.second.top }.thenBy { it.second.left }
         )
     }
 
-    fun visibleDate(root: AccessibilityNodeInfo?): LocalDate? =
-        visibleSeparators(root).firstOrNull()?.first?.toLocalDate()
+    fun visibleDate(
+        root: AccessibilityNodeInfo?,
+        now: LocalDateTime = LocalDateTime.now()
+    ): LocalDate? =
+        visibleSeparators(root, now).firstOrNull()?.first?.toLocalDate()
 
     suspend fun swipe(
         svc: AccessibilityService,
@@ -252,6 +263,9 @@ object WeChat {
         timeExact: Boolean,
         avoid: () -> Rect?
     ): LocateResult {
+        // 整个定位过程固定同一个“现在”，避免跨零点时“昨天/周几”的换算前后不一致。
+        val now = LocalDateTime.now()
+        lastSeenDates = emptyList()
         if (!isWeChatForeground(svc)) return LocateResult.FAILED
         val ready = waitFor(3000) {
             isWeChatForeground(svc) &&
@@ -262,13 +276,15 @@ object WeChat {
         if (!ready || !isWeChatForeground(svc)) return LocateResult.FAILED
 
         // 阶段 1：向更早翻，直到看见目标日期之前的日期或到顶。
+        val seenDates = HashSet<LocalDate>()
         var anySeparator = false
         var screens = 0
         var unchangedOlder = 0
         for (i in 0 until 80) {
             if (!isWeChatForeground(svc)) return LocateResult.FAILED
             val root = svc.rootInActiveWindow
-            val separators = visibleSeparators(root)
+            val separators = visibleSeparators(root, now)
+            separators.forEach { seenDates.add(it.first.toLocalDate()) }
             screens++
             if (separators.isNotEmpty()) anySeparator = true
             if (screens >= 4 && !anySeparator) return LocateResult.CANNOT_READ_TIME
@@ -290,8 +306,9 @@ object WeChat {
         for (i in 0 until 80) {
             if (!isWeChatForeground(svc)) return LocateResult.FAILED
             val root = svc.rootInActiveWindow
-            val separators = visibleSeparators(root)
+            val separators = visibleSeparators(root, now)
             separators.forEach {
+                seenDates.add(it.first.toLocalDate())
                 if (it.first.toLocalDate() == date) collected.add(it.first)
             }
             if (separators.any { it.first.toLocalDate() > date }) break
@@ -305,6 +322,7 @@ object WeChat {
             if (unchangedNewer >= 2) break
         }
 
+        lastSeenDates = seenDates.sorted()
         val anchor = ChatTime.pickAnchor(collected.toList(), date, time, timeExact)
             ?: return LocateResult.NO_CHAT_THAT_DAY
 
@@ -312,7 +330,7 @@ object WeChat {
         var anchorRect: Rect? = null
         for (i in 0 until 60) {
             if (!isWeChatForeground(svc)) return LocateResult.FAILED
-            val separators = visibleSeparators(svc.rootInActiveWindow)
+            val separators = visibleSeparators(svc.rootInActiveWindow, now)
             val hit = separators.firstOrNull { it.first == anchor }
             if (hit != null) {
                 anchorRect = hit.second
@@ -334,7 +352,7 @@ object WeChat {
                     return LocateResult.FAILED
                 }
                 if (!isWeChatForeground(svc)) return LocateResult.FAILED
-                val stillVisible = visibleSeparators(svc.rootInActiveWindow)
+                val stillVisible = visibleSeparators(svc.rootInActiveWindow, now)
                     .any { it.first == anchor }
                 if (!stillVisible) {
                     if (!swipe(svc, older = true, fraction = 0.15f, avoid = avoid())) {
@@ -444,14 +462,15 @@ object WeChat {
 
     private fun collectSeparators(
         node: AccessibilityNodeInfo?,
-        out: MutableList<Pair<LocalDateTime, Rect>>
+        out: MutableList<Pair<LocalDateTime, Rect>>,
+        now: LocalDateTime
     ) {
         if (node == null) return
         if (node.isVisibleToUser) {
             val text = node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
                 ?: node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }
             if (text != null) {
-                val parsed = ChatTime.parse(text)
+                val parsed = ChatTime.parse(text, now)
                 if (parsed != null) {
                     val rect = Rect()
                     node.getBoundsInScreen(rect)
@@ -459,7 +478,7 @@ object WeChat {
                 }
             }
         }
-        for (i in 0 until node.childCount) collectSeparators(node.getChild(i), out)
+        for (i in 0 until node.childCount) collectSeparators(node.getChild(i), out, now)
     }
 
     private fun visibleTextSignature(root: AccessibilityNodeInfo?): String {

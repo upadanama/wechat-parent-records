@@ -159,6 +159,84 @@ class ChatTimeTest {
         assertNull(ChatTime.parse("2026年2月30日 19:31", now))
     }
 
+    private val decNow: LocalDateTime = LocalDateTime.of(2026, 12, 2, 15, 30) // 星期三
+
+    @Test
+    fun parseWeekdayBeforeTargetDate() {
+        assertEquals(
+            LocalDateTime.of(2026, 11, 30, 20, 9),
+            ChatTime.parse("周一 20:09", decNow)
+        )
+        assertEquals(
+            LocalDateTime.of(2026, 11, 30, 20, 9),
+            ChatTime.parse("星期一 20:09", decNow)
+        )
+        assertEquals(
+            LocalDateTime.of(2026, 12, 1, 10, 0),
+            ChatTime.parse("周二 10:00", decNow)
+        )
+    }
+
+    @Test
+    fun parseSameWeekdayUsesPreviousWeek() {
+        assertEquals(
+            LocalDateTime.of(2026, 11, 25, 10, 0),
+            ChatTime.parse("周三 10:00", decNow)
+        )
+    }
+
+    @Test
+    fun parseYesterdayAndDayBeforeYesterday() {
+        assertEquals(
+            LocalDateTime.of(2026, 12, 1, 9, 24),
+            ChatTime.parse("昨天 09:24", decNow)
+        )
+        assertEquals(
+            LocalDateTime.of(2026, 11, 30, 9, 24),
+            ChatTime.parse("前天 09:24", decNow)
+        )
+    }
+
+    @Test
+    fun parseTodayWithPrefix() {
+        assertEquals(
+            LocalDateTime.of(2026, 12, 2, 9, 24),
+            ChatTime.parse("今天 09:24", decNow)
+        )
+    }
+
+    @Test
+    fun parseRelativeDaysCrossYear() {
+        val newYear = LocalDateTime.of(2027, 1, 1, 10, 0) // 星期五
+        assertEquals(
+            LocalDateTime.of(2026, 12, 31, 20, 0),
+            ChatTime.parse("周四 20:00", newYear)
+        )
+        assertEquals(
+            LocalDateTime.of(2026, 12, 31, 20, 0),
+            ChatTime.parse("昨天 20:00", newYear)
+        )
+    }
+
+    @Test
+    fun parseRelativeWordsInsideProseReturnNull() {
+        assertNull(ChatTime.parse("前天", decNow))
+        assertNull(ChatTime.parse("我前天 09:24 到", decNow))
+    }
+
+    @Test
+    fun pickAnchorFallsBackToLatestBeforeNoon() {
+        val seps = listOf(
+            LocalDateTime.of(2026, 11, 30, 8, 10),
+            LocalDateTime.of(2026, 11, 30, 11, 50),
+            LocalDateTime.of(2026, 11, 30, 20, 9)
+        )
+        assertEquals(
+            LocalDateTime.of(2026, 11, 30, 11, 50),
+            ChatTime.pickAnchor(seps, LocalDate.of(2026, 11, 30), "12:00", false)
+        )
+    }
+
     private val date: LocalDate = LocalDate.of(2026, 10, 24)
     private val seps: List<LocalDateTime> = listOf(
         LocalDateTime.of(2026, 10, 24, 18, 0),

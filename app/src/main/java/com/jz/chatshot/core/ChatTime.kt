@@ -16,6 +16,12 @@ object ChatTime {
     private val YESTERDAY = Regex(
         """^昨天\s*(?:(凌晨|早上|上午|中午|下午|晚上)\s*)?(\d{1,2}):(\d{2})"""
     )
+    private val DAY_BEFORE_YESTERDAY = Regex(
+        """^前天\s*(?:(凌晨|早上|上午|中午|下午|晚上)\s*)?(\d{1,2}):(\d{2})"""
+    )
+    private val TODAY_PREFIX = Regex(
+        """^今天\s*(?:(凌晨|早上|上午|中午|下午|晚上)\s*)?(\d{1,2}):(\d{2})"""
+    )
     private val WEEKDAY = Regex(
         """^(?:星期|周)([一二三四五六日天])\s*(?:(凌晨|早上|上午|中午|下午|晚上)\s*)?(\d{1,2}):(\d{2})"""
     )
@@ -47,6 +53,18 @@ object ChatTime {
         YESTERDAY.matchEntire(normalized)?.let { match ->
             val date = now.toLocalDate().minusDays(1)
             return combine(date, match.groupValues[1], match.groupValues[2], match.groupValues[3])
+        }
+        DAY_BEFORE_YESTERDAY.matchEntire(normalized)?.let { match ->
+            val date = now.toLocalDate().minusDays(2)
+            return combine(date, match.groupValues[1], match.groupValues[2], match.groupValues[3])
+        }
+        TODAY_PREFIX.matchEntire(normalized)?.let { match ->
+            return combine(
+                now.toLocalDate(),
+                match.groupValues[1],
+                match.groupValues[2],
+                match.groupValues[3]
+            )
         }
         WEEKDAY.matchEntire(normalized)?.let { match ->
             val target = weekdayValue(match.groupValues[1].first())

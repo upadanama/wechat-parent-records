@@ -146,7 +146,14 @@ object XlsxReader {
                                     if (index != null && index in shared.indices) shared[index] else ""
                                 }
                                 "inlineStr" -> inline.toString()
-                                else -> normalizeNumber(value.toString())
+                                else -> {
+                                    val normalized = normalizeNumber(value.toString())
+                                    if ((type == null || type == "n") && normalized.isNotEmpty()) {
+                                        Sheets.NUMERIC_MARK + normalized
+                                    } else {
+                                        normalized
+                                    }
+                                }
                             }
                             row[cellCol] = raw
                         }

@@ -769,7 +769,15 @@ class ShotService : AccessibilityService() {
                     when (locateResult) {
                         LocateResult.OK -> Unit
                         LocateResult.NO_CHAT_THAT_DAY -> {
-                            pauseAuto("${monthDayFormatter.format(date)} 当天没有聊天记录")
+                            val seen = WeChat.lastSeenDates
+                            val nearby = seen.filter { it < date }.takeLast(2) +
+                                seen.filter { it > date }.take(2)
+                            val hint = if (nearby.isEmpty()) {
+                                ""
+                            } else {
+                                "（附近看到：${nearby.joinToString("、") { monthDayFormatter.format(it) }}）"
+                            }
+                            pauseAuto("${monthDayFormatter.format(date)} 当天没有聊天记录$hint")
                             return
                         }
                         LocateResult.CANNOT_READ_TIME -> {
