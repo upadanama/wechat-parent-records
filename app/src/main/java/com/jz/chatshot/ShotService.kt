@@ -387,7 +387,10 @@ class ShotService : AccessibilityService() {
 
         lastToast?.cancel()
         lastToast = null
-        val visibleDate = WeChat.visibleDate(rootInActiveWindow)
+        val visibleDate = WeChat.visibleDate(
+            rootInActiveWindow,
+            screenWidth = resources.displayMetrics.widthPixels
+        )
         val date = Archive.pickShotDate(student.dateFrom, student.dateTo, visibleDate)
         val barView = bar
         barView?.visibility = View.INVISIBLE

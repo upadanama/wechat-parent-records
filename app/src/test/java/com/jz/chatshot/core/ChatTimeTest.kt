@@ -206,6 +206,22 @@ class ChatTimeTest {
     }
 
     @Test
+    fun parseBareTimeToday() {
+        assertEquals(
+            LocalDateTime.of(2026, 12, 2, 9, 24),
+            ChatTime.parse("09:24", decNow)
+        )
+    }
+
+    @Test
+    fun parseAfternoonTimeToday() {
+        assertEquals(
+            LocalDateTime.of(2026, 12, 2, 15, 5),
+            ChatTime.parse("下午3:05", decNow)
+        )
+    }
+
+    @Test
     fun parseRelativeDaysCrossYear() {
         val newYear = LocalDateTime.of(2027, 1, 1, 10, 0) // 星期五
         assertEquals(
